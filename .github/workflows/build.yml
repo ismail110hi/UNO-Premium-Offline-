@@ -1,0 +1,74 @@
+name: Build Game
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Extract ZIP
+        run: |
+          ZIP=$(find . -maxdepth 1 -iname '*.zip' | head -n 1)
+          [ -n "$ZIP" ] || { echo "::error::No ZIP file in repository root"; exit 1; }
+          unzip -q "$ZIP" -d game
+
+      - name: Detect project type
+        id: detect
+        run: |
+          SETTINGS=$(find game -name 'settings.gradle' -o -name 'settings.gradle.kts' | head -n 1)
+          INDEX=$(find game -name 'index.html' -not -path '*/node_modules/*' | head -n 1)
+          if [ -n "$SETTINGS" ]; then
+            echo "type=android" >> "$GITHUB_OUTPUT"
+            echo "dir=$(dirname "$SETTINGS")" >> "$GITHUB_OUTPUT"
+          elif [ -n "$INDEX" ]; then
+            echo "type=web" >> "$GITHUB_OUTPUT"
+            echo "dir=$(dirname "$INDEX")" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No Android (Gradle) or web (index.html) project found"
+            find game -maxdepth 3
+            exit 1
+          fi
+
+      - name: Set up Java
+        if: steps.detect.outputs.type == 'android'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        if: steps.detect.outputs.type == 'android'
+        uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        if: steps.detect.outputs.type == 'android'
+        working-directory: ${{ steps.detect.outputs.dir }}
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug
+          fi
+
+      - name: Upload APK
+        if: steps.detect.outputs.type == 'android'
+        uses: actions/upload-artifact@v6
+        with:
+          name: game-apk
+          path: ${{ steps.detect.outputs.dir }}/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload web game
+        if: steps.detect.outputs.type == 'web'
+        uses: actions/upload-artifact@v6
+        with:
+          name: game-web
+          path: ${{ steps.detect.outputs.dir }}
